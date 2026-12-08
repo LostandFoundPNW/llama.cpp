@@ -1,0 +1,48 @@
+name: Jarvis - patched llama.dll (Windows x64)
+
+# Builds only llama.dll from this branch, the same way the official windows-cpu release job does, and publishes it as a
+# prerelease so it can be dropped into the matching official b13077 release folder (same commit = same ABI).
+on:
+  push:
+    branches: ['jarvis/**']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  llama-dll:
+    runs-on: windows-2025-vs2026
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Install Ninja and LLVM
+        run: |
+          choco install ninja
+          choco install llvm --version=22.1.8
+          echo "C:\Program Files\LLVM\bin" >> $env:GITHUB_PATH
+
+      - name: Build llama.dll
+        shell: cmd
+        run: |
+          call "C:\Program Files\Microsoft Visual Studio\18\Enterprise\VC\Auxiliary\Build\vcvarsall.bat" x64
+          cmake -S . -B build -G "Ninja Multi-Config" ^
+            -D CMAKE_TOOLCHAIN_FILE=cmake/x64-windows-llvm.cmake ^
+            -DLLAMA_BUILD_BORINGSSL=ON ^
+            -DGGML_NATIVE=OFF ^
+            -DGGML_BACKEND_DL=ON ^
+            -DGGML_OPENMP=ON ^
+            -DGGML_OPENMP_FETCH=ON
+          cmake --build build --config Release --target llama
+
+      - name: Publish
+        shell: pwsh
+        run: |
+          $tag = "jarvis-${{ github.run_number }}"
+          Copy-Item build\bin\Release\llama.dll llama.dll
+          (Get-FileHash llama.dll -Algorithm SHA256).Hash | Out-File -Encoding ascii llama.dll.sha256
+          gh release create $tag llama.dll llama.dll.sha256 --prerelease --target "${{ github.sha }}" `
+            --title "Jarvis patched llama.dll ($tag)" `
+            --notes "llama.dll built from ${{ github.ref_name }} @ ${{ github.sha }}. Replaces llama.dll in the official b13077 Windows release folder only."
+        env:
+          GH_TOKEN: ${{ github.token }}

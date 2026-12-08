@@ -768,6 +768,11 @@ struct llama_mmap::impl {
         }
     }
 
+    void release_fragment(size_t first, size_t last) {
+        GGML_UNUSED(first);
+        GGML_UNUSED(last);
+    }
+
     void unmap_fragment(size_t first, size_t last) {
         int page_size = sysconf(_SC_PAGESIZE);
         align_range(&first, &last, page_size);
@@ -863,9 +868,32 @@ struct llama_mmap::impl {
         }
     }
 
+    // A view of a file mapping can't be partially unmapped on Windows, so the pages of a range that is no longer needed
+    // (e.g. weights already copied to a GPU) used to stay in the process working set until the model was freed.
+    // VirtualUnlock on pages that are not locked removes them from the working set: they become standby memory that
+    // Windows can reclaim at once, while the view stays valid (a later read just faults the page back in).
+    void release_fragment(size_t first, size_t last) {
+        SYSTEM_INFO si;
+        GetSystemInfo(&si);
+        const size_t page_size = si.dwPageSize;
+
+        // shrink inward to whole pages, so pages shared with a neighbouring range are kept
+        first = (first + page_size - 1) & ~(page_size - 1);
+        last  = last & ~(page_size - 1);
+        if (last <= first || last > size) {
+            return;
+        }
+
+        if (!VirtualUnlock((char *) addr + first, last - first)) {
+            const DWORD error = GetLastError();
+            if (error != ERROR_NOT_LOCKED) { // the expected result for pages that were never locked
+                LLAMA_LOG_DEBUG("%s: VirtualUnlock failed: %s\n", __func__, llama_format_win_err(error).c_str());
+            }
+        }
+    }
+
     void unmap_fragment(size_t first, size_t last) {
-        GGML_UNUSED(first);
-        GGML_UNUSED(last);
+        release_fragment(first, last);
     }
 
     ~impl() {
@@ -892,6 +920,11 @@ struct llama_mmap::impl {
         throw std::runtime_error("mmap not supported");
     }
 
+    void release_fragment(size_t first, size_t last) {
+        GGML_UNUSED(first);
+        GGML_UNUSED(last);
+    }
+
     void unmap_fragment(size_t first, size_t last) {
         GGML_UNUSED(first);
         GGML_UNUSED(last);
@@ -912,6 +945,7 @@ size_t llama_mmap::size() const { return pimpl->size; }
 void * llama_mmap::addr() const { return pimpl->addr; }
 
 void llama_mmap::unmap_fragment(size_t first, size_t last) { pimpl->unmap_fragment(first, last); }
+void llama_mmap::release_fragment(size_t first, size_t last) { pimpl->release_fragment(first, last); }
 
 #if defined(_POSIX_MEMLOCK_RANGE) || defined(_WIN32)
 const bool llama_mmap::SUPPORTED  = true;

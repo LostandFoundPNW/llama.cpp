@@ -59,6 +59,10 @@ struct llama_mmap {
 
     void unmap_fragment(size_t first, size_t last);
 
+    // hint that [first, last) is not needed for now; non-destructive: the range stays mapped and readable
+    // (Windows: the pages leave the working set and become reclaimable standby memory; elsewhere: no-op)
+    void release_fragment(size_t first, size_t last);
+
     static const bool SUPPORTED;
 
 private:

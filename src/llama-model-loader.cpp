@@ -1916,6 +1916,11 @@ bool llama_model_loader::load_all_data(
                 mmap_used.second = std::max(mmap_used.second, weight->offs + n_size);
             } else {
                 ggml_backend_tensor_set(cur, data, 0, n_size);
+                // the copy is on its device now: let the OS reclaim these file pages straight away instead of holding
+                // them until the end of loading (non-destructive, so a pending tensor validation can still read them)
+                if (!lmlocks && !lazy.has(cur)) {
+                    mapping->release_fragment(weight->offs, weight->offs + n_size);
+                }
             }
         } else {
             const auto & file = files.at(weight->idx);
